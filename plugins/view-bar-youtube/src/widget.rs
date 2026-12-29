@@ -728,6 +728,6 @@ impl App {
         let (k, x, y) = (size / 20.0, x - size / 2.0, y - size / 2.0);
         if !self.m.source() { return g.shape(&self.icons.note, x, y, k, self.theme.text, a, None) }
         g.rect(rc(x, y, size, size), size, self.theme.text, a);
-        for (p, w) in self.icons.logo.iter().zip([2.0, 1.7, 1.4]) { g.shape(p, x, y, k, self.theme.bg, a, Some(w)) }
+        g.shape(&self.icons.logo, x, y, k, self.theme.bg, a, None);
     }
 }

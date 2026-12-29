@@ -10,7 +10,7 @@ const WM_PICK: u32 = WM_APP + 4;
 const FRAME: usize = 1;
 const SLOW: usize = 2;
 
-pub struct Icons { pub prev: ID2D1PathGeometry, pub next: ID2D1PathGeometry, pub play: ID2D1PathGeometry, pub pause: ID2D1PathGeometry, pub arrow: ID2D1PathGeometry, pub note: ID2D1PathGeometry, pub logo: [ID2D1PathGeometry; 3], pub shuffle: Option<Text>, pub repeat: Option<Text>, pub once: Option<Text> }
+pub struct Icons { pub prev: ID2D1PathGeometry, pub next: ID2D1PathGeometry, pub play: ID2D1PathGeometry, pub pause: ID2D1PathGeometry, pub arrow: ID2D1PathGeometry, pub note: ID2D1PathGeometry, pub logo: ID2D1PathGeometry, pub shuffle: Option<Text>, pub repeat: Option<Text>, pub once: Option<Text> }
 
 pub struct App {
     pub gfx: Gfx, pub m: Arc<Snap>, pub theme: Theme, pub accent: Rgb, pub glass: bool, pub font: String, pub icons: Icons, pub ring: Option<ID2D1Bitmap>,
@@ -50,7 +50,7 @@ impl App {
             prev: p("M0,0 H1.6 V9 H0 Z M9,0 V9 L2.4,4.5 Z")?, next: p("M0,0 V9 L6.6,4.5 Z M7.4,0 H9 V9 H7.4 Z")?,
             play: p("M0,0 V11 L9.5,5.5 Z")?, pause: p("M0,0 H3 V11 H0 Z M6,0 H9 V11 H6 Z")?, arrow: p("M0,0 L3.5,3.5 L0,7")?,
             note: p("M7,2 L17,0.5 V13.5 A3,2.6 0 1 1 15,11 V5 L9,6 V16 A3,2.6 0 1 1 7,13.5 Z")?,
-            logo: [p("M4.2,7.2 Q10.5,5.2 16,8.2")?, p("M4.9,10.6 Q10.2,9 14.9,11.5")?, p("M5.5,13.8 Q10,12.5 13.8,14.6")?],
+            logo: p("M7,4.5 L16,10 L7,15.5 Z")?,
             shuffle: sign("\u{E8B1}"), repeat: sign("\u{E8EE}"), once: sign("\u{E8ED}"),
         };
         let mut a = App { gfx: g, m: Default::default(), theme: Theme::default(), accent: Rgb(0, 0, 0), glass: false, font: String::new(), icons, ring: None, started: Instant::now(), hidden: false, main, wheel: 0, card: Card::new(card).into(), menu: Menu::new(menu, sub).into(), menu_on: false, back: Back::default() };
