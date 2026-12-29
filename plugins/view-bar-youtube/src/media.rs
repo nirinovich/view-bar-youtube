@@ -2,10 +2,11 @@
 //! O Windows avisa quando algo muda; sem aviso, nada roda.
 use crate::{cover, settings, theme::Rgb};
 use std::{sync::{Arc, Mutex, OnceLock, mpsc::*}, time::{Duration, Instant}};
+use windows::Win32::{Foundation::{HWND, LPARAM}, UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible}};
 use regex_lite::Regex;
 use windows::{
     Foundation::{TypedEventHandler, Uri}, Media::{Control::*, MediaPlaybackAutoRepeatMode as Repeating},
-    Storage::Streams::DataReader, Web::Http::HttpClient, Win32::System::{Com::*, SystemInformation::GetSystemTimeAsFileTime}, core::*,
+    Storage::Streams::DataReader, Win32::System::{Com::*, SystemInformation::GetSystemTimeAsFileTime}, core::*,
 };
 use GlobalSystemMediaTransportControlsSession as Session;
 use GlobalSystemMediaTransportControlsSessionManager as Manager;
@@ -68,6 +69,75 @@ fn ours(id: &str) -> bool { if testing() { id == "SourceTest.exe" || id == "Othe
 
 fn now() -> i64 { let f = unsafe { GetSystemTimeAsFileTime() }; ((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64 }
 
+/// O pid de um processo pelo nome, quando ja esta rodando.
+/// Comandos do player do YouTube pela árvore de acessibilidade do Chrome (CMD abaixo).
+/// Volta o estado ANTES do clique: true = tocando.
+const CMD_TOGGLE: u8 = 0; const CMD_NEXT: u8 = 1; const CMD_PREV: u8 = 2; const CMD_READ: u8 = 3;
+fn player_control(cmd: u8, browsers: &[String]) -> Option<bool> {
+    use windows::Win32::{
+        System::{
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoInitializeEx, COINIT_APARTMENTTHREADED},
+            Threading::{OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
+        },
+        UI::Accessibility::*,
+    };
+    use windows::Win32::System::Variant::VARIANT;
+    struct Find { a: IUIAutomation, cond: IUIAutomationCondition, cmd: u8, browsers: Vec<String>, state: Option<bool> }
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            let f = &mut *(l.0 as *mut Find);
+            if !IsWindowVisible(h).as_bool() { return BOOL(1) }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return BOOL(1) };
+            let mut name = [0u16; 260];
+            let mut len = name.len() as u32;
+            let ok = QueryFullProcessImageNameW(proc, PROCESS_NAME_FORMAT(0), PWSTR(name.as_mut_ptr()), &mut len).is_ok();
+            let _ = windows::Win32::Foundation::CloseHandle(proc);
+            if !ok { return BOOL(1) }
+            let exe = String::from_utf16_lossy(&name[..len as usize]).to_lowercase();
+            if !f.browsers.iter().any(|b| exe.contains(&b.to_lowercase())) { return BOOL(1) }
+            let Ok(root) = f.a.ElementFromHandle(h) else { return BOOL(1) };
+            let Ok(cache) = f.a.CreateCacheRequest() else { return BOOL(1) };
+            let _ = cache.AddProperty(UIA_NamePropertyId);
+            let Ok(all) = root.FindAllBuildCache(TreeScope_Descendants, &f.cond, &cache) else { return BOOL(1) };
+            let n = all.Length().unwrap_or(0);
+            for i in 0..n.min(500) {
+                let Ok(el) = all.GetElement(i) else { continue };
+                let Ok(v) = el.CachedName() else { continue };
+                let s = String::from_utf16_lossy(&v).to_lowercase();
+                let hit = match f.cmd {
+                    // o botão diz o que vai fazer: "Pause" aparece quando esta tocando
+                    CMD_TOGGLE => s == "play" || s == "pause" || s.starts_with("paus") || s.starts_with("reproduzir") || s.starts_with("reproducir") || s.starts_with("wiederge"),
+                    CMD_NEXT => s == "next" || s.starts_with("next video") || s.starts_with("próximo") || s.starts_with("proxim") || s.starts_with("seguint"),
+                    _ => s == "previous" || s == "prev" || s.starts_with("anterior") || s.starts_with("vÍD") || s.starts_with("vídeo anterior") || s.starts_with("video anterior"),
+                };
+                if !hit { continue }
+                if f.cmd != CMD_READ && let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) { let _ = p.Invoke(); }
+                f.state = Some(s.starts_with("paus"));
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+    }
+    // a varredura UIA pode travar: roda em thread propria com pilha grande
+    let (tx, rx) = channel();
+    let browsers = browsers.to_vec();
+    let t = std::thread::Builder::new().stack_size(2 << 20).spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let out = (|| -> Result<bool> {
+            let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let cond = a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0))?;
+            let mut f = Find { a, cond, cmd, browsers, state: None };
+            let _ = EnumWindows(Some(each), LPARAM((&mut f as *mut Find) as *mut _ as isize));
+            f.state.ok_or_else(Error::empty)
+        })();
+        let _ = tx.send(out.ok());
+    });
+    if t.is_err() { return None }
+    rx.recv_timeout(Duration::from_secs(6)).ok().flatten()
+}
+
 /// Espera a resposta por ate 3 s: um player que fechou pode nunca responder.
 macro_rules! wait {
     ($op:expr) => {{
@@ -84,7 +154,7 @@ macro_rules! wait {
 struct Reader { manager: Manager, all: Vec<(Session, String, [i64; 3])>, id: Option<String>, owner: Option<String>, name: String, read: bool, list: bool, seek: i64, again: Option<Instant>, snap: Snap, size: u32 }
 
 /// changed(true) quando a musica ou a capa mudou.
-pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + 'static) {
+pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + Sync + 'static) {
     let (tx, rx) = channel();
     let _ = SEND.set(tx.clone());
     std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
@@ -100,7 +170,7 @@ pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + 'static) {
                 }
             }
         };
-        let Some(manager) = manager else { fallback(tx, cover_size, changed); return };
+        let Some(manager) = manager else { fallback(rx, cover_size, changed); return };
         let t = tx.clone();
         let _ = manager.SessionsChanged(&TypedEventHandler::new(move |_, _| { let _ = t.send(Msg::List); Ok(()) }));
         let mut r = Reader { manager, all: vec![], id: None, owner: None, name: String::new(), read: true, list: true, seek: 0, again: None, snap: Snap::default(), size: cover_size };
@@ -126,65 +196,112 @@ pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + 'static) {
 
 fn request() -> Result<Manager> { wait!(Manager::RequestAsync()) }
 
-/// Sem SMTC o Windows nao avisa nada: le o titulo da aba do YouTube na janela do navegador a cada 1,5 s.
-/// Sem tempo, sem controle: o titulo, e a capa buscada no proprio YouTube. A barra aparece.
-fn fallback(tx: Sender<Msg>, size: u32, changed: impl Fn(bool) + Send + 'static) {
-    let _ = tx; // nenhum comando funciona sem sessao
-    let mut cur: Option<(String, String)> = None;
-    let mut miss = 0u32;
+/// Sem SMTC o Windows nao avisa nada: le o titulo da aba do YouTube na janela do navegador,
+/// a duracao sai da pagina do proprio video (durationSeconds) e o play/pause, do botao
+/// da acessibilidade do Chrome. Trocar de aba sem trocar de video nao limpa a barra.
+fn fallback(rx: Receiver<Msg>, size: u32, changed: impl Fn(bool) + Send + Sync + 'static) {
+    let changed = Arc::new(changed);
+    let browsers = settings::browsers().unwrap_or_else(|| BROWSERS.iter().map(|s| s.to_string()).collect());
     let mut shown: Option<String> = None;
+    let mut miss = 0u32;
+    let mut end = 0i64; // duracao em 100 ns
+    let mut pos = 0i64; // posicao em 100 ns
+    let mut at = now();
+    let mut playing = true;
+    let mut poll = Instant::now();
     loop {
-        let found = unsafe { window_youtube() };
-        match found {
-            Some(f) => { cur = Some(f); miss = 0 }
-            // trocar de aba muda o titulo da janela por um instante: o ultimo conhecido vale por ~6 s, para a barra nao piscar
-            None if miss < 4 => miss += 1,
-            None => { cur = None; miss = 0 }
+        // comandos da pilula: play/pause, anterior e proximo pelo botao do Chrome
+        let mut due = true;
+        while let Ok(m) = rx.recv_timeout(Duration::from_millis(500)) {
+            match m {
+                Msg::Do(Do::Toggle) if shown.is_some() => if let Some(was) = player_control(CMD_TOGGLE, &browsers) {
+                    if playing { pos += (now() - at).max(0); }
+                    playing = !was;
+                    at = now();
+                },
+                Msg::Do(Do::Next) if shown.is_some() => { let _ = player_control(CMD_NEXT, &browsers); },
+                Msg::Do(Do::Prev) if shown.is_some() => { let _ = player_control(CMD_PREV, &browsers); },
+                _ => {}
+            }
+            due = false;
         }
-        let key = cur.as_ref().map(|(t, _)| clean(t)).filter(|t| !t.is_empty());
-        if key != shown {
-            shown = key.clone();
-            let id = cur.as_ref().map(|f| format!("{}.window", f.1));
-            let mut s = Snap { id, playing: cur.is_some(), last_play: cur.is_some().then(Instant::now), ..Default::default() };
-            if let Some(t) = &key { s.title = t.clone(); }
-            let mut n = (*snap()).clone();
-            s.track = n.track + 1;
-            *NOW.lock().unwrap() = Some(Arc::new(s));
-            changed(true);
-            // a capa chega depois da busca; se o titulo mudou no meio, nem vale baixar
-            if let Some(t) = key {
-                match thumbnail(&t, size) {
-                    Ok((pic, dur)) => {
-                        let mut n = (*snap()).clone();
-                        if n.title == t {
-                            n.cover = Some(Arc::new(pic)); n.color = n.cover.as_ref().and_then(|c| c.vivid());
-                            if let Some(d) = dur { n.end = d as i64 * 10_000_000; }
-                            n.track += 1; *NOW.lock().unwrap() = Some(Arc::new(n)); changed(true);
-                        }
+        if due {
+            let found = unsafe { window_youtube() };
+            match found {
+                Some(_) => miss = 0,
+                // trocar de aba muda o titulo da janela por um instante: o ultimo conhecido vale por ~3 s, para a barra nao piscar
+                None if miss < 6 => miss += 1,
+                None => {
+                    miss = 0;
+                    if shown.take().is_some() {
+                        let mut n: Snap = (*snap()).clone();
+                        (n.id, n.title, n.artist, n.cover, n.color, n.playing, n.end, n.position) = (None, Default::default(), Default::default(), None, None, false, 0, 0);
+                        n.track += 1;
+                        *NOW.lock().unwrap() = Some(Arc::new(n));
+                        changed(true);
                     }
-                    Err(e) => crate::log(&format!("thumb: {:?}", e.code())),
+                }
+            }
+            if let Some((raw, key)) = found {
+                let title = clean(&raw);
+                if !title.is_empty() && Some(title.clone()) != shown {
+                    shown = Some(title.clone());
+                    (end, pos, at, playing) = (0, 0, now(), true);
+                    let mut n: Snap = (*snap()).clone();
+                    n.id = Some(format!("{key}.window"));
+                    (n.title, n.artist, n.playing, n.position, n.at, n.end) = (title.clone(), String::new(), true, 0, now(), 0);
+                    n.track += 1;
+                    *NOW.lock().unwrap() = Some(Arc::new(n));
+                    changed(true);
+                    // a capa e a duracao chegam depois da busca; se o titulo mudou no meio, nem vale baixar
+                    let t = title.clone();
+                    let changed2 = changed.clone();
+                    let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
+                        let Some(id) = search_id(&t) else { return };
+                        match page_detail(&id, &t, size) {
+                            Ok((pic, dur)) => {
+                                let mut n: Snap = (*snap()).clone();
+                                if n.title == t {
+                                    n.cover = Some(Arc::new(pic));
+                                    n.color = n.cover.as_ref().and_then(|c| c.vivid());
+                                    if let Some(d) = dur { n.end = d as i64 * 10_000_000; }
+                                    n.track += 1;
+                                    *NOW.lock().unwrap() = Some(Arc::new(n));
+                                    changed2(true);
+                                }
+                            }
+                            Err(e) => crate::log(&format!("thumb: {:?}", e.code())),
+                        }
+                    });
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(1500));
+        // tocando ou em pausa: o botao do Chrome responde, a cada 2 s; o relogio anda entre as polls
+        if shown.is_some() && poll.elapsed() > Duration::from_secs(2) {
+            poll = Instant::now();
+            if let Some(live) = player_control(CMD_READ, &browsers) {
+                if live != playing {
+                    if playing { pos += (now() - at).max(0); }
+                    playing = live;
+                    at = now();
+                }
+                let mut n: Snap = (*snap()).clone();
+                n.playing = playing;
+                if end > 0 {
+                    n.end = end;
+                    n.position = pos.min(end);
+                    n.at = now();
+                }
+                *NOW.lock().unwrap() = Some(Arc::new(n));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
 /// Tira "(29)" ou "3+" do comeco do titulo: e o aviso de notificacoes do YouTube, nao faz parte do nome.
 fn clean(raw: &str) -> String {
     Regex::new(r"^(?:\(\d{1,6}\)|\d{1,6}\+)(?:\s+|$)").map_or_else(|_| raw.to_string(), |re| re.replace(raw.trim_start(), "").trim().to_string())
-}
-
-/// Capa do video: busca o titulo no proprio YouTube e baixa a miniatura do resultado que bate.
-/// Volta tambem a duracao em segundos, quando o resultado traz.
-fn thumbnail(title: &str, size: u32) -> Result<(cover::Pic, Option<u64>)> {
-    let q = Uri::EscapeComponent(&HSTRING::from(title))?.to_string_lossy();
-    let ask = format!("https://www.youtube.com/results?search_query={q}");
-    let html = get(&ask)?.to_string_lossy();
-    let (id, dur) = video_info(&html, title).ok_or_else(Error::empty)?;
-    let img = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
-    let bytes = download(&img)?;
-    Ok((cover::Pic::decode(&bytes, size)?, dur))
 }
 
 /// Baixa os bytes de uma imagem. O HttpClient do WinRT devolve so um IBuffer e, nesta maquina,
@@ -221,13 +338,6 @@ fn download(url: &str) -> Result<Vec<u8>> {
     }
 }
 
-/// O HttpClient do Windows nao manda User-Agent e o YouTube responde com pagina de bot; um de navegador resolve.
-fn get(url: &str) -> Result<windows::core::HSTRING> {
-    let c = HttpClient::new()?;
-    if let Ok(h) = c.DefaultRequestHeaders() { let _ = h.TryAppendWithoutValidation(&HSTRING::from("User-Agent"), &HSTRING::from("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36")); }
-    c.GetStringAsync(&Uri::CreateUri(&HSTRING::from(url))?)?.join()
-}
-
 /// O primeiro resultado cujo titulo bate com o nosso (sem caixa nem espacos); sem bater nenhuma, o primeiro da busca.
 /// Volta (videoId, duracao em segundos quando encontrada perto do id).
 fn video_info(html: &str, title: &str) -> Option<(String, Option<u64>)> {
@@ -243,6 +353,31 @@ fn video_info(html: &str, title: &str) -> Option<(String, Option<u64>)> {
         if want.len() > 3 && plain(tail).contains(&want) { return Some((m.as_str().to_string(), dur)) }
     }
     first
+}
+
+/// O videoId do proprio video pelo titulo, via busca do YouTube.
+fn search_id(title: &str) -> Option<String> {
+    let q = Uri::EscapeComponent(&HSTRING::from(title)).ok()?.to_string_lossy();
+    let html = download(&format!("https://www.youtube.com/results?search_query={q}")).ok()?;
+    let html = String::from_utf8_lossy(&html);
+    let (id, _) = video_info(&html, title)?;
+    Some(id)
+}
+
+/// Pagina do proprio video: "durationSeconds" da a duracao exata; a miniatura do video.
+fn page_detail(id: &str, title: &str, size: u32) -> Result<(cover::Pic, Option<u64>)> {
+    let html = download(&format!("https://www.youtube.com/watch?v={id}"))?;
+    let html = String::from_utf8_lossy(&html).to_string();
+    let dur = seconds_attr(&html).or_else(|| video_info(&html, title).and_then(|x| x.1));
+    let img = download(&format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"))?;
+    Ok((cover::Pic::decode(&img, size)?, dur))
+}
+
+/// "durationSeconds":123 da pagina do video.
+fn seconds_attr(html: &str) -> Option<u64> {
+    let re = Regex::new(r#""durationSeconds":(\d{1,6})"#).ok()?;
+    let n: u64 = re.captures(html)?.get(1)?.as_str().parse().ok()?;
+    (n > 0).then_some(n)
 }
 
 /// "3:24" ou "1:02:03" dentro do lengthText de um resultado; null quando nao aparece (ao vivo etc.).
@@ -265,8 +400,8 @@ unsafe fn window_youtube() -> Option<(String, String)> {
     use windows::core::{BOOL, PWSTR};
     struct Look { key: Vec<String>, best: Option<(String, String)> }
     unsafe extern "system" fn each(h: windows::Win32::Foundation::HWND, l: LPARAM) -> BOOL {
-        let look = &mut *(l.0 as *mut Look);
         unsafe {
+            let look = &mut *(l.0 as *mut Look);
             if !IsWindowVisible(h).as_bool() { return true.into() }
             let mut pid = 0u32;
             GetWindowThreadProcessId(h, Some(&mut pid));
@@ -291,7 +426,7 @@ unsafe fn window_youtube() -> Option<(String, String)> {
         }
     }
     let mut look = Look { key: settings::browsers().unwrap_or_else(|| BROWSERS.iter().map(|s| s.to_string()).collect()), best: None };
-    let _ = EnumWindows(Some(each), LPARAM(&mut look as *mut _ as isize));
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut look as *mut _ as isize)) };
     look.best
 }
 
@@ -461,5 +596,10 @@ mod tests {
         assert_eq!(length_secs(r#""lengthText":{"accessibility":{"x":1},"simpleText":"1:02:03"}"#), Some(3723));
         assert_eq!(length_secs(r#""viewCountText":{"simpleText":"12,345 views"}"#), None);
         assert_eq!(length_secs("nada"), None);
+    }
+    #[test]
+    fn watch_seconds() {
+        assert_eq!(seconds_attr(r#""videoDetails":{"videoId":"x"},"durationSeconds":212,"x":1"#), Some(212));
+        assert_eq!(seconds_attr("nada"), None);
     }
 }
