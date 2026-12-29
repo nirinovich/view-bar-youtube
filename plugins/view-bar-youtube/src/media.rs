@@ -152,9 +152,18 @@ fn fallback(tx: Sender<Msg>, size: u32, changed: impl Fn(bool) + Send + 'static)
             *NOW.lock().unwrap() = Some(Arc::new(s));
             changed(true);
             // a capa chega depois da busca; se o titulo mudou no meio, nem vale baixar
-            if let Some(t) = key && let Some(pic) = thumbnail(&t, size).ok().map(Arc::new) {
-                let mut n = (*snap()).clone();
-                if n.title == t { n.cover = Some(pic.clone()); n.color = pic.vivid(); n.track += 1; *NOW.lock().unwrap() = Some(Arc::new(n)); changed(true); }
+            if let Some(t) = key {
+                match thumbnail(&t, size) {
+                    Ok((pic, dur)) => {
+                        let mut n = (*snap()).clone();
+                        if n.title == t {
+                            n.cover = Some(Arc::new(pic)); n.color = n.cover.as_ref().and_then(|c| c.vivid());
+                            if let Some(d) = dur { n.end = d as i64 * 10_000_000; }
+                            n.track += 1; *NOW.lock().unwrap() = Some(Arc::new(n)); changed(true);
+                        }
+                    }
+                    Err(e) => crate::log(&format!("thumb: {:?}", e.code())),
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(1500));
@@ -167,22 +176,31 @@ fn clean(raw: &str) -> String {
 }
 
 /// Capa do video: busca o titulo no proprio YouTube e baixa a miniatura do resultado que bate.
-fn thumbnail(title: &str, size: u32) -> Result<cover::Pic> {
+/// Volta tambem a duracao em segundos, quando o resultado traz.
+fn thumbnail(title: &str, size: u32) -> Result<(cover::Pic, Option<u64>)> {
     let q = Uri::EscapeComponent(&HSTRING::from(title))?.to_string_lossy();
     let ask = format!("https://www.youtube.com/results?search_query={q}");
-    let html = HttpClient::new()?.GetStringAsync(&Uri::CreateUri(&HSTRING::from(ask))?)?.join()?.to_string_lossy();
-    let id = video_id(&html, title).ok_or_else(Error::empty)?;
+    let html = get(&ask)?.to_string_lossy();
+    let (id, dur) = video_info(&html, title).ok_or_else(Error::empty)?;
     let img = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
     let buf = HttpClient::new()?.GetBufferAsync(&Uri::CreateUri(&HSTRING::from(img))?)?.join()?;
     let r = DataReader::CreateDataReader(&buf.cast::<IInputStream>()?)?;
     wait!(r.LoadAsync(u32::MAX))?;
     let mut bytes = vec![0; r.UnconsumedBufferLength()? as usize];
     r.ReadBytes(&mut bytes)?;
-    cover::Pic::decode(&bytes, size)
+    Ok((cover::Pic::decode(&bytes, size)?, dur))
+}
+
+/// O HttpClient do Windows nao manda User-Agent e o YouTube responde com pagina de bot; um de navegador resolve.
+fn get(url: &str) -> Result<windows::core::HSTRING> {
+    let c = HttpClient::new()?;
+    if let Ok(h) = c.DefaultRequestHeaders() { let _ = h.TryAppendWithoutValidation(&HSTRING::from("User-Agent"), &HSTRING::from("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36")); }
+    c.GetStringAsync(&Uri::CreateUri(&HSTRING::from(url))?)?.join()
 }
 
 /// O primeiro resultado cujo titulo bate com o nosso (sem caixa nem espacos); sem bater nenhuma, o primeiro da busca.
-fn video_id(html: &str, title: &str) -> Option<String> {
+/// Volta (videoId, duracao em segundos quando encontrada perto do id).
+fn video_info(html: &str, title: &str) -> Option<(String, Option<u64>)> {
     let re = Regex::new(r#""videoId":"([A-Za-z0-9_-]{11})""#).ok()?;
     let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
     let want = plain(title);
@@ -190,10 +208,21 @@ fn video_id(html: &str, title: &str) -> Option<String> {
     for c in re.captures_iter(html) {
         let m = c.get(1)?;
         let tail = &html[m.end()..html[m.end()..].char_indices().nth(9_000).map_or(html.len(), |(i, _)| m.end() + i)];
-        if first.is_none() { first = Some(m.as_str().to_string()) }
-        if want.len() > 3 && plain(tail).contains(&want) { return Some(m.as_str().to_string()) }
+        let dur = length_secs(tail);
+        if first.is_none() { first = Some((m.as_str().to_string(), dur)) }
+        if want.len() > 3 && plain(tail).contains(&want) { return Some((m.as_str().to_string(), dur)) }
     }
     first
+}
+
+/// "3:24" ou "1:02:03" dentro do lengthText de um resultado; null quando nao aparece (ao vivo etc.).
+fn length_secs(tail: &str) -> Option<u64> {
+    let re = Regex::new(r#""lengthText":\{.{0,400}?"simpleText":"(\d{1,2}:\d{2}(?::\d{2})?)""#).ok()?;
+    let text = re.captures(tail)?.get(1)?.as_str();
+    let p: Vec<u64> = text.split(':').filter_map(|p| p.parse().ok()).collect();
+    if p.len() < 2 || p.len() > 3 { return None }
+    let secs = if p.len() == 3 { p[0] * 3600 + p[1] * 60 + p[2] } else { p[0] * 60 + p[1] };
+    (secs > 0).then_some(secs)
 }
 
 /// Titulo da aba do YouTube numa janela visivel de navegador: (titulo, processo). Null se nao achar.
@@ -391,9 +420,16 @@ mod tests {
     #[test]
     fn picks_video() {
         let hit = r#"{"k":"videoId":"dQw4w9WgXcQ","j":"\"title\":{\"runs\":[{\"text\":\"Navjaxx - She Heals Everything\"}"#;
-        assert_eq!(video_id(hit, "Navjaxx - She Heals Everything").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(video_info(hit, "Navjaxx - She Heals Everything").map(|x| x.0).as_deref(), Some("dQw4w9WgXcQ"));
         let miss = r#"{"k":"videoId":"aaaaaaaaaaa","j":"outra coisa"}"#;
-        assert_eq!(video_id(miss, "Navjaxx - She Heals Everything").as_deref(), Some("aaaaaaaaaaa"));
-        assert_eq!(video_id("sem nada", "x").as_deref(), None::<&str>);
+        assert_eq!(video_info(miss, "Navjaxx - She Heals Everything").map(|x| x.0).as_deref(), Some("aaaaaaaaaaa"));
+        assert_eq!(video_info("sem nada", "x").map(|x| x.0), None::<String>);
+    }
+    #[test]
+    fn length() {
+        assert_eq!(length_secs(r#""lengthText":{"accessibility":{"x":1},"simpleText":"3:24"}"#), Some(204));
+        assert_eq!(length_secs(r#""lengthText":{"accessibility":{"x":1},"simpleText":"1:02:03"}"#), Some(3723));
+        assert_eq!(length_secs(r#""viewCountText":{"simpleText":"12,345 views"}"#), None);
+        assert_eq!(length_secs("nada"), None);
     }
 }

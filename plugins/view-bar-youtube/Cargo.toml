@@ -1,6 +1,6 @@
 [package]
 name = "view-bar-youtube"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 authors = ["jefimdev"]
 description = "Now-playing widget for the WinRust taskbar"
@@ -23,6 +23,7 @@ features = [
     "Media_Control",
     "Storage_Streams",
     "Web_Http",
+    "Web_Http_Headers",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Direct2D",
