@@ -88,9 +88,18 @@ pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + 'static) {
     let _ = SEND.set(tx.clone());
     std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
-        let manager = loop {
-            match request() { Ok(m) => break m, Err(_) => std::thread::sleep(Duration::from_secs(3)) }
+        let manager = {
+            let from = Instant::now();
+            loop {
+                match request() {
+                    Ok(m) => break Some(m),
+                    // Windows sem media control (LTSC sem a classe SMTC): tenta por 10 s e desiste
+                    Err(_) if from.elapsed() < Duration::from_secs(10) => std::thread::sleep(Duration::from_secs(3)),
+                    Err(e) => { crate::log(&format!("smtc: {:?}", e.code())); break None }
+                }
+            }
         };
+        let Some(manager) = manager else { fallback(tx, changed); return };
         let t = tx.clone();
         let _ = manager.SessionsChanged(&TypedEventHandler::new(move |_, _| { let _ = t.send(Msg::List); Ok(()) }));
         let mut r = Reader { manager, all: vec![], id: None, owner: None, name: String::new(), read: true, list: true, seek: 0, again: None, snap: Snap::default(), size: cover_size };
@@ -115,6 +124,69 @@ pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + 'static) {
 }
 
 fn request() -> Result<Manager> { wait!(Manager::RequestAsync()) }
+
+/// Sem SMTC o Windows nao avisa nada: le o titulo da aba do YouTube na janela do navegador a cada 1,5 s.
+/// Sem capa, sem tempo, sem controle: so o titulo, mas a barra aparece.
+fn fallback(tx: Sender<Msg>, changed: impl Fn(bool) + Send + 'static) {
+    let _ = tx; // nenhum comando funciona sem sessao
+    let mut seen = String::new();
+    loop {
+        let found = unsafe { window_youtube() };
+        let mut track = found.as_ref().map_or(String::new(), |f| f.0.clone()) != seen;
+        seen = found.as_ref().map_or(String::new(), |f| f.0.clone());
+        let mut n = (*snap()).clone();
+        if track {
+            let id = found.as_ref().map(|f| format!("{}.window", f.1));
+            let mut s = Snap { id, playing: found.is_some(), last_play: found.is_some().then(Instant::now), ..Default::default() };
+            if let Some((t, _)) = &found { s.title = t.clone(); }
+            s.track = n.track + 1;
+            n = s;
+        }
+        *NOW.lock().unwrap() = Some(Arc::new(n.clone()));
+        if track { changed(true); }
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+}
+
+/// Titulo da aba do YouTube numa janela visivel de navegador: (titulo, processo). Null se nao achar.
+unsafe fn window_youtube() -> Option<(String, String)> {
+    use windows::Win32::{
+        Foundation::LPARAM,
+        System::Threading::{OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, GetWindowTextW, IsWindowVisible},
+    };
+    use windows::core::{BOOL, PWSTR};
+    struct Look { key: Vec<String>, best: Option<(String, String)> }
+    unsafe extern "system" fn each(h: windows::Win32::Foundation::HWND, l: LPARAM) -> BOOL {
+        let look = &mut *(l.0 as *mut Look);
+        unsafe {
+            if !IsWindowVisible(h).as_bool() { return true.into() }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return true.into() };
+            let mut name = [0u16; 260];
+            let mut len = name.len() as u32;
+            let ok = QueryFullProcessImageNameW(proc, PROCESS_NAME_FORMAT(0), PWSTR(name.as_mut_ptr()), &mut len).is_ok();
+            let _ = windows::Win32::Foundation::CloseHandle(proc);
+            if !ok { return true.into() }
+            let proc = String::from_utf16_lossy(&name[..len as usize]).rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase();
+            if !look.key.iter().any(|b| proc.contains(b)) { return true.into() }
+            let mut buf = [0u16; 512];
+            let n = GetWindowTextW(h, &mut buf).max(0) as usize;
+            let title = String::from_utf16_lossy(&buf[..n]);
+            if let Some(raw) = [" - YouTube - Google Chrome", " - YouTube - Mozilla Firefox", " - YouTube"]
+                .iter().filter_map(|s| title.strip_suffix(*s)).next()
+                && !raw.trim().is_empty() {
+                look.best = Some((raw.to_string(), proc.trim_end_matches(".exe").to_string()));
+                return false.into(); // para na primeira aba do YouTube
+            }
+            true.into()
+        }
+    }
+    let mut look = Look { key: settings::browsers().unwrap_or_else(|| BROWSERS.iter().map(|s| s.to_string()).collect()), best: None };
+    let _ = EnumWindows(Some(each), LPARAM(&mut look as *mut _ as isize));
+    look.best
+}
 
 impl Reader {
     fn take(&mut self, m: Msg) {
