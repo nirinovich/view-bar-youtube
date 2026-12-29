@@ -1,0 +1,3 @@
+# Metadata via Windows media sessions only
+
+The original view-bar-spotify stays offline: track data comes only from Windows media sessions (SMTC). We planned to enrich YouTube data (channel name, better thumbnail) by sending the video URL to YouTube's public oEmbed endpoint, but during implementation we found SMTC does not expose the playing page URL, so there is nothing to feed oEmbed without scraping the browser, which we rejected. Decision: v1 shows exactly what the browser publishes through SMTC (tab title with the " - YouTube" suffix stripped, plus the session thumbnail), and Enrichment is off the table until a URL source exists. The privacy trade-off of the oEmbed plan is moot; the widget stays offline.

@@ -1,4 +1,4 @@
-//! View Bar Spotify, por jefimdev: o que esta tocando, dentro da barra do WinRust.
+//! View Bar YouTube, por jefimdev: o que esta tocando, dentro da barra do WinRust.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app; mod backdrop; mod bars; mod clip; mod cover; mod customize; mod design; mod gfx; mod gpu; mod hotkeys; mod media; mod mirror; mod scene; mod settings; mod theme; mod title; mod volume; mod widget;
 
@@ -24,11 +24,11 @@ fn main() {
     let back = args.iter().position(|a| a == "--fundo").map(|i| args.get(i + 1).and_then(|p| p.parse().ok()).unwrap_or(0));
     unsafe {
         if args.iter().any(|a| a == "--close") {
-            if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, w!("ViewBarSpotify.rust.close")) { let _ = SetEvent(e); }
+            if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, w!("ViewBarYouTube.rust.close")) { let _ = SetEvent(e); }
             return;
         }
         if let Some(i) = args.iter().position(|a| a == "--style") { settings::set_glass(args.get(i + 1).is_some_and(|s| s == "glass")) }
-        if back.is_none() && !bars::single(w!("ViewBarSpotify.rust")) { return }
+        if back.is_none() && !bars::single(w!("ViewBarYouTube.rust")) { return }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
     }

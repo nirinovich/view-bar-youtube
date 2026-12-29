@@ -1,4 +1,4 @@
-<h1 align="center">View Bar Spotify</h1>
+<h1 align="center">View Bar YouTube</h1>
 
 <p align="center">A now-playing widget that lives inside the <a href="https://github.com/HuhDept/WinRust">WinRust</a> taskbar.</p>
 
@@ -6,6 +6,9 @@
 
 > [!IMPORTANT]
 > This is a mod for WinRust, not a standalone app. **[WinRust](https://github.com/HuhDept/WinRust) must be installed.**
+
+> [!NOTE]
+> **This is a fork of [jefimdev's View Bar Spotify](https://github.com/HuhDept/WinRust/tree/main/plugins/view-bar-spotify), retargeted at youtube.com.** It follows the browser (Chrome, Edge, Brave, Opera, Firefox, Vivaldi — configurable via the `navegadores` key in `settings.ini`, comma-separated fragments of the session app id) instead of Spotify, and strips the " - YouTube" suffix from the tab title. Volume scrolling controls the browser's per-app volume. The optional 3D backdrop video mirroring is not supported for browsers yet; only the preview plays there.
 
 ## Features
 
@@ -15,7 +18,7 @@
 - Matches your WinRust style, colors and font, or uses a Glass look.
 - Takes its accent color from the album art.
 - Works on up to four monitors and shrinks when the bar runs out of room.
-- Spotify comes first; browsers and other media players show up when it is not playing.
+- Follows any configured browser playing youtube.com; the "Follow browsers" switch pauses it without uninstalling.
 - Optional 3D backdrop: a player on your desktop, behind the windows.
 
 <p align="center"><img src="docs/preview.png" alt="Preview card with album art, track details and playback controls"></p>
@@ -32,7 +35,7 @@
 ## Install
 
 1. Install WinRust.
-2. Download `View-Bar-Spotify.zip` from [Releases](https://github.com/jefimdev/view-bar-spotify/releases) and extract it. Nothing else is needed.
+2. Build from source: `cargo build -p view-bar-youtube --release`, then run `install.ps1` from this folder (or copy `target/release/view-bar-youtube.exe` to `%LOCALAPPDATA%\WinRust\youtube-widget\` and the mod file `mods/view-bar-youtube.txt` to your WinRust mods folder).
 3. Open PowerShell in the extracted folder and run:
 
 ```powershell
@@ -73,7 +76,7 @@ Clone this repository and run the same `install.ps1`. Without the ready `app` fo
 | `Ctrl+Alt+S` | Show or hide the widget |
 | `Ctrl+Alt+Up` / `Ctrl+Alt+Down` | Player volume |
 
-To change a shortcut, add any of these lines to `%LOCALAPPDATA%\WinRust\spotify-widget\settings.ini` (create the file if it is not there) and restart the widget:
+To change a shortcut, add any of these lines to `%LOCALAPPDATA%\WinRust\youtube-widget\settings.ini` (create the file if it is not there) and restart the widget:
 
 ```ini
 hotkey_toggle=Ctrl+Alt+S
@@ -97,7 +100,7 @@ Right-click the widget and choose **3D backdrop**: calm, strong, still (no motio
 
 ## How it works
 
-WinRust script mods can only show a line of text on the bar. This mod is a WinRust command mod ([`view-bar-spotify.txt`](view-bar-spotify.txt)) that starts a small program written in Rust, which draws the widget over the bar with Direct2D. The 3D backdrop is drawn by the graphics card with Direct3D 11.
+WinRust script mods can only show a line of text on the bar. This mod is a WinRust command mod ([`view-bar-youtube.txt`](view-bar-youtube.txt)) that starts a small program written in Rust, which draws the widget over the bar with Direct2D. The 3D backdrop is drawn by the graphics card with Direct3D 11.
 
 Track details come from the Windows media controls, so no Spotify login is needed. To avoid covering your icons, the widget looks at the taskbar area of the screen while it is visible. The 3D backdrop is a second process inside the WinRust desktop, started only when you turn it on. For the glow it reads the player's volume meter; no sound is recorded.
 
@@ -115,7 +118,7 @@ It saves only its own settings and a small `errors.log` with error types and no 
 - Some players, such as Apple Music and TIDAL, may not support volume by scrolling or opening from the widget.
 - On keyboards where `AltGr+S` types a character, the first shortcut is `Ctrl+Alt+Home` instead.
 
-If something goes wrong, open an issue with `%LOCALAPPDATA%\WinRust\spotify-widget\errors.log`.
+If something goes wrong, open an issue with `%LOCALAPPDATA%\WinRust\youtube-widget\errors.log`.
 
 ## Uninstall
 
@@ -128,6 +131,6 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 ## Credits
 
 - **[WinRust](https://github.com/HuhDept/WinRust)** by [HuhDept](https://github.com/HuhDept) and its contributors: the taskbar and mod system this project depends on, and the source of the color palettes used to match the bar.
-- **View Bar Spotify** by [jefimdev](https://github.com/jefimdev).
+- **View Bar YouTube** by [jefimdev](https://github.com/jefimdev).
 
 This is an independent project, not affiliated with or endorsed by WinRust or Spotify. Spotify is a trademark of Spotify AB. The tracks and artwork in the images are fictional.

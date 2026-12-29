@@ -47,7 +47,7 @@ impl Mirror {
             let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
             Some(h)
         };
-        (self.video, self.over) = (make(w!("View Bar Spotify video"), WINDOW_EX_STYLE(0)).unwrap_or_default(), make(w!("View Bar Spotify over video"), WS_EX_NOREDIRECTIONBITMAP).unwrap_or_default());
+        (self.video, self.over) = (make(w!("View Bar YouTube video"), WINDOW_EX_STYLE(0)).unwrap_or_default(), make(w!("View Bar YouTube over video"), WS_EX_NOREDIRECTIONBITMAP).unwrap_or_default());
         self.light = 0.0;
         if let Ok(t) = gpu.place(self.over) && gpu.move_to(Some(from), &t).is_ok() {
             self.target = Some(t);

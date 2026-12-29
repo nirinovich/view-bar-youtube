@@ -1,0 +1,3 @@
+# Fork the view-bar-spotify crate from the WinRust repo
+
+Instead of a standalone Rust project, the widget is forked from `plugins/view-bar-spotify` inside a clone of HuhDept/WinRust (one cargo workspace). This reuses the Direct2D bar overlay, theme/palette matching, SMTC plumbing, and per-app volume code, and keeps the crate buildable exactly the way WinRust builds it (`cargo test --workspace`). The cost is carrying the upstream workspace (installer, other plugins) around; we accept it for the reuse and because upstream fixes arrive via a normal clone/pull.

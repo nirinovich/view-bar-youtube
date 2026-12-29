@@ -139,7 +139,7 @@ members = [
     "plugins/rs-wallpaper",
     "plugins/wiztree",
     "plugins/photoview",
-    "plugins/view-bar-spotify",
+    "plugins/view-bar-youtube",
     "plugins/rusty-lyrics",
     "plugins/debloat",
     "plugins/purge",

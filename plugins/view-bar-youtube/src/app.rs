@@ -29,7 +29,7 @@ fn tell(msg: u32) { unsafe { let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) a
 pub fn keep() { tell(WM_KEEP) }
 /// Abre a escolha de imagem, fora de qualquer outra tarefa da janela.
 pub fn pick() { tell(WM_PICK) }
-pub fn ask_name(pid: u32) -> String { format!("ViewBarSpotify.rust.personalizar.{pid}") }
+pub fn ask_name(pid: u32) -> String { format!("ViewBarYouTube.rust.personalizar.{pid}") }
 
 thread_local!(static ALL: RefCell<Option<(App, Vec<Widget>)>> = const { RefCell::new(None) });
 
@@ -96,7 +96,7 @@ impl App {
     pub fn open_card(&mut self, w: usize) { self.card.borrow_mut().owner.replace(w); }
 
     pub fn open_player(&self) {
-        if self.m.spotify() { link(w!("spotify:")) } else if let Some(p) = self.m.process() { bars::focus(&p) }
+        if let Some(p) = self.m.process() { bars::focus(&p) }
     }
 
     fn change_volume(&self, step: f32) {
@@ -132,7 +132,7 @@ fn frame(a: &mut App, all: &mut [Widget]) {
 
 fn make_bars(a: &mut App, all: &mut Vec<Widget>) {
     while all.len() < (1 + bars::others().len()).min(4) {
-        let Ok(h) = window(w!("ViewBarSpotify"), w!("View Bar Spotify"), false) else { return };
+        let Ok(h) = window(w!("ViewBarYouTube"), w!("View Bar YouTube"), false) else { return };
         let mut w = Widget::new(all.len(), h);
         w.on_media(a); // uma barra criada depois ja encontra a musica tocando
         all.push(w);
@@ -265,13 +265,13 @@ fn handle(a: &mut App, all: &mut Vec<Widget>, h: HWND, msg: u32, wp: WPARAM, lp:
 
 pub fn run() -> Result<()> {
     unsafe {
-        let class = w!("ViewBarSpotify");
+        let class = w!("ViewBarYouTube");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: GetModuleHandleW(None)?.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
-        let close = CreateEventW(None, false, false, w!("ViewBarSpotify.rust.close"))?; // antes de tudo, para nenhum "off" se perder
-        let main = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("View Bar Spotify main"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)?;
+        let close = CreateEventW(None, false, false, w!("ViewBarYouTube.rust.close"))?; // antes de tudo, para nenhum "off" se perder
+        let main = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("View Bar YouTube main"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)?;
         MAIN.store(main.0 as isize, Relaxed);
         let ask = CreateEventW(None, false, false, &HSTRING::from(ask_name(std::process::id())))?; // o botao direito no painel do fundo 3D pede a janela Personalizar
-        let mut a = App::new(main, window(class, w!("View Bar Spotify card"), false)?, window(class, w!("View Bar Spotify menu"), true)?, window(class, w!("View Bar Spotify submenu"), false)?)?;
+        let mut a = App::new(main, window(class, w!("View Bar YouTube card"), false)?, window(class, w!("View Bar YouTube menu"), true)?, window(class, w!("View Bar YouTube submenu"), false)?)?;
         let mut all = vec![];
         make_bars(&mut a, &mut all);
         a.keep_backdrop(true);

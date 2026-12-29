@@ -5,7 +5,7 @@ use crate::{app::ask_name, clip::*, design::*, gpu::*, log, media::{self, Do}, m
 use std::{cell::RefCell, time::{Duration, Instant}};
 use windows::{Win32::{Foundation::*, Graphics::{DirectComposition::IDCompositionTarget, Gdi::*}, System::{LibraryLoader::GetModuleHandleW, StationsAndDesktops::*, Threading::*}, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}, core::*};
 
-const CLASS: PCWSTR = w!("ViewBarSpotifyFundo");
+const CLASS: PCWSTR = w!("ViewBarYouTubeFundo");
 const WM_MEDIA: u32 = WM_APP + 1;
 const WM_VOLUME: u32 = WM_APP + 2;
 const WM_TEST: u32 = WM_APP + 3;
@@ -42,9 +42,9 @@ pub fn run(pid: u32) -> Result<()> {
         let mut origin = POINT::default(); // canto do monitor principal dentro da area de trabalho
         let _ = ScreenToClient(host, &mut origin);
         let style = WS_CHILD | WS_CLIPSIBLINGS;
-        let picture = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, CLASS, w!("View Bar Spotify backdrop"), style, origin.x, origin.y, wide, high, Some(host), None, Some(inst), None)?;
+        let picture = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, CLASS, w!("View Bar YouTube backdrop"), style, origin.x, origin.y, wide, high, Some(host), None, Some(inst), None)?;
         // 1 de 255: o olho nao ve, o mouse acerta
-        let mouse = CreateWindowExW(WS_EX_LAYERED, CLASS, w!("View Bar Spotify mouse"), style, 0, 0, 10, 10, Some(host), None, Some(inst), None)?;
+        let mouse = CreateWindowExW(WS_EX_LAYERED, CLASS, w!("View Bar YouTube mouse"), style, 0, 0, 10, 10, Some(host), None, Some(inst), None)?;
         SetLayeredWindowAttributes(mouse, COLORREF(0), 1, LWA_ALPHA)?;
 
         let gpu = Gpu::new(wide as u32, high as u32)?;
@@ -169,7 +169,7 @@ impl Back {
     /// O clipe inteiro, se o Spotify estiver mostrando o video; senao a previa, se houver. Pausa junto com a musica e quando ninguem ve.
     fn show_clip(&mut self) {
         let m = media::snap();
-        let want = self.design.clip && self.motion != Motion::Still && m.id.is_some() && m.spotify();
+        let want = false; // v1: espelhamento de video de navegador ainda nao suportado; so a previa toca
         self.mirror.set(want, want && !self.covered && (m.playing || self.mirror.on())); // em pausa nao procura: varrer o Spotify custa caro
         if self.covered { return }
         if m.track != self.track { (self.track, self.since) = (m.track, Instant::now()) }

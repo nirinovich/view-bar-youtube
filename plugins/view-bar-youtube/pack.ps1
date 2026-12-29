@@ -1,4 +1,4 @@
-# View Bar Spotify, by jefimdev
+# View Bar YouTube, by jefimdev
 # Makes dist\View-Bar-Spotify.zip for the GitHub release: one program that needs nothing else installed.
 $ErrorActionPreference = 'Stop'
 $out = "$PSScriptRoot\dist\View-Bar-Spotify"
@@ -10,7 +10,7 @@ $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
 try { cargo build --release --locked --manifest-path "$PSScriptRoot\Cargo.toml" --target-dir "$PSScriptRoot\target\pack" } finally { $env:CARGO_ENCODED_RUSTFLAGS = $null }
 if ($LASTEXITCODE) { throw 'The build failed.' }
 New-Item -ItemType Directory "$out\app", "$out\licenses" | Out-Null
-Copy-Item "$PSScriptRoot\target\pack\release\view-bar-spotify.exe" "$out\app"
+Copy-Item "$PSScriptRoot\target\pack\release\view-bar-youtube.exe" "$out\app"
 
 # licenses of what goes inside the program
 $packages = (cargo metadata --format-version 1 --locked --manifest-path "$PSScriptRoot\Cargo.toml" | ConvertFrom-Json).packages
@@ -20,6 +20,6 @@ foreach ($n in 'windows', 'regex-lite') {
 }
 Copy-Item "$(rustc --print sysroot)\share\doc\rust\COPYRIGHT-library.html" "$out\licenses\rust-COPYRIGHT.html"
 
-foreach ($f in 'install.ps1', 'viewbar.cmd', 'view-bar-spotify.txt') { Copy-Item -LiteralPath "$PSScriptRoot\$f" $out }
+foreach ($f in 'install.ps1', 'viewbar.cmd', 'view-bar-youtube.txt') { Copy-Item -LiteralPath "$PSScriptRoot\$f" $out }
 Compress-Archive -LiteralPath $out "$out.zip" -Force
 Write-Host "Ready: $out.zip"

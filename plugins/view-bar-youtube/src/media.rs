@@ -29,7 +29,7 @@ pub struct Snap {
 }
 
 impl Snap {
-    pub fn spotify(&self) -> bool { self.id.as_deref().is_none_or(is_spotify) }
+    pub fn source(&self) -> bool { self.id.as_deref().is_none_or(is_browser) }
 
     /// 0 a 1: quanto da musica ja tocou agora; 0 quando nao ha duracao (ao vivo).
     pub fn part(&self) -> f64 {
@@ -42,7 +42,6 @@ impl Snap {
     pub fn process(&self) -> Option<String> {
         let id = self.id.as_deref()?;
         let low = id.to_lowercase();
-        if is_spotify(id) && !testing() { return Some("Spotify".into()) }
         for (key, name) in [("opera", "opera"), ("chrome", "chrome"), ("edge", "msedge"), ("brave", "brave"), ("firefox", "firefox"), ("308046b0af4a39cb", "firefox"), ("vivaldi", "vivaldi"), ("zunemusic", "Microsoft.Media.Player")] {
             if low.contains(key) { return Some(name.into()) }
         }
@@ -61,8 +60,10 @@ pub fn send(d: Do) { if let Some(s) = SEND.get() { let _ = s.send(Msg::Do(d)); }
 
 /// Os testes nunca mexem nos players de verdade.
 pub fn testing() -> bool { std::env::var_os("VIEWBAR_TESTE").is_some() }
-fn is_spotify(id: &str) -> bool { id.to_lowercase().contains("spotify") }
-fn ours(id: &str) -> bool { if testing() { id == "SpotifyTest.exe" || id == "OtherTest.exe" } else { settings::others() || is_spotify(id) } }
+/// Chaves do id da sessao de cada navegador; a lista pode ser trocada em settings.ini (chave "navegadores", separada por virgula).
+const BROWSERS: &[&str] = &["chrome", "msedge", "edge", "brave", "opera", "firefox", "308046b0af4a39cb", "vivaldi"];
+fn is_browser(id: &str) -> bool { let low = id.to_lowercase(); settings::browsers().unwrap_or_else(|| BROWSERS.iter().map(|s| s.to_string()).collect()).iter().any(|b| low.contains(b)) }
+fn ours(id: &str) -> bool { if testing() { id == "SourceTest.exe" || id == "OtherTest.exe" } else { settings::others() && is_browser(id) } }
 
 fn now() -> i64 { let f = unsafe { GetSystemTimeAsFileTime() }; ((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64 }
 
@@ -179,12 +180,12 @@ impl Reader {
         let ids: Vec<String> = self.manager.GetSessions()?.into_iter().filter_map(|s| s.SourceAppUserModelId().ok()).map(|s| s.to_string_lossy()).collect();
         if self.list || !ids.iter().eq(self.all.iter().map(|s| &s.1)) { self.watch(tx)?; self.list = false }
 
-        // Spotify tocando; outro player tocando; o que tocou por ultimo; Spotify parado
+        // Navegador tocando; o que tocou por ultimo
         let live = |s: &Session| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == Status::Playing);
         let mine: Vec<_> = self.all.iter().filter(|s| ours(&s.1)).map(|s| (s.0.clone(), s.1.clone(), live(&s.0))).collect();
         let last = |s: &&(Session, String, bool)| Some(&s.1) == self.id.as_ref();
         let on = || mine.iter().filter(|s| s.2);
-        let next = on().find(|s| is_spotify(&s.1)).or(on().find(last)).or(on().next()).or(mine.iter().find(last)).or(mine.iter().find(|s| is_spotify(&s.1))).cloned();
+        let next = on().find(last).or(on().next()).or(mine.iter().find(last)).cloned();
         let id = next.as_ref().map(|s| s.1.clone());
         if id != self.id { (self.read, self.seek) = (true, 0) }
         let n = &mut self.snap;
@@ -220,7 +221,12 @@ impl Reader {
 
     fn read_track(&mut self, s: &Session) -> Result<bool> {
         let p = wait!(s.TryGetMediaPropertiesAsync())?;
-        let (title, artist) = (p.Title()?.to_string_lossy(), p.Artist()?.to_string_lossy());
+        let raw = p.Title()?.to_string_lossy();
+        // O navegador por no titulo o nome da aba: "Nome - YouTube"
+        let title: String = [" - YouTube", " | YouTube", " - YouTube Music"]
+            .iter().filter_map(|s| raw.strip_suffix(s))
+            .next().map_or_else(|| raw.clone(), str::to_string);
+        let (title, artist) = (title, p.Artist()?.to_string_lossy());
         if title.is_empty() { return Ok(false) }
         let name = format!("{title}\n{artist}");
         if name != self.name { self.again = Some(Instant::now() + Duration::from_millis(1500)) }

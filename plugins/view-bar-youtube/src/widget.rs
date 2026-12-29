@@ -569,7 +569,7 @@ fn rows() -> Vec<Row> {
         row("Use album color", "Usar a cor da capa", Act::Color, s::cover_color()),
         row("Preview on hover", "Prévia ao passar o mouse", Act::Preview, s::preview()),
         row("Compact mode", "Modo compacto", Act::Compact, s::compact()),
-        row("Other players", "Outros players", Act::Others, s::others()),
+        row("Follow browsers", "Seguir navegadores", Act::Others, s::others()),
         row("Keyboard shortcuts", "Atalhos de teclado", Act::Keys, s::hotkeys()),
         group("Hide when idle for", "Sumir sem tocar após", vec![("10 seconds", "10 segundos", Act::Hide(10), h == 10), ("30 seconds", "30 segundos", Act::Hide(30), h == 30), ("1 minute", "1 minuto", Act::Hide(60), h == 60), ("Never", "Nunca", Act::Hide(0), h == 0)]),
         group("Show on", "Mostrar em", vec![("All monitors", "Todos os monitores", Act::On(s::Where::All), p == s::Where::All), ("Primary only", "Só no principal", Act::On(s::Where::Primary), p == s::Where::Primary), ("Others only", "Só nos outros", Act::On(s::Where::Others), p == s::Where::Others)]),
@@ -583,7 +583,7 @@ fn rows() -> Vec<Row> {
         row("Reset position", "Voltar à posição padrão", Act::Reset, false),
         row("Close widget", "Fechar o widget", Act::Quit, false),
         line(),
-        Row { dim: true, ..row("View Bar Spotify · by jefimdev", "View Bar Spotify · por jefimdev", Act::Credits, false) },
+        Row { dim: true, ..row("View Bar YouTube · fork of jefimdev's View Bar Spotify", "View Bar YouTube · fork do View Bar Spotify do jefimdev", Act::Credits, false) },
     ]
 }
 
@@ -726,7 +726,7 @@ impl App {
     pub fn logo(&self, g: &Gfx, x: f64, y: f64, size: f64, a: f64) {
         if a <= 0.0 { return }
         let (k, x, y) = (size / 20.0, x - size / 2.0, y - size / 2.0);
-        if !self.m.spotify() { return g.shape(&self.icons.note, x, y, k, self.theme.text, a, None) }
+        if !self.m.source() { return g.shape(&self.icons.note, x, y, k, self.theme.text, a, None) }
         g.rect(rc(x, y, size, size), size, self.theme.text, a);
         for (p, w) in self.icons.logo.iter().zip([2.0, 1.7, 1.4]) { g.shape(p, x, y, k, self.theme.bg, a, Some(w)) }
     }

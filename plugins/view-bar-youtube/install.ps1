@@ -1,28 +1,28 @@
-# View Bar Spotify, by jefimdev
+# View Bar YouTube, by jefimdev
 # Installs the mod into WinRust and starts it. Run it again to update; -Uninstall removes everything.
 # Uses the ready "app" folder of the release zip. Without it, builds from src (needs Rust).
 param([switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
 $programs = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
 $mods = "$env:APPDATA\WinRust\mods"
-$dest = "$env:LOCALAPPDATA\WinRust\spotify-widget"
+$dest = "$env:LOCALAPPDATA\WinRust\youtube-widget"
 $bin = "$env:LOCALAPPDATA\Microsoft\WindowsApps"
-$releases = 'https://github.com/jefimdev/view-bar-spotify/releases'
+$releases = 'https://github.com/nirinovich/view-bar-youtube/releases'
 
 function Fail($text) { Write-Host $text -ForegroundColor Red; exit 1 }
 
 function Get-Widget {
     $session = (Get-Process -Id $PID).SessionId
-    Get-Process view-bar-spotify, SpotifyBarWidget -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }
+    Get-Process view-bar-youtube, YouTubeBarWidget -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }
 }
 
-# Version 1 was called SpotifyBarWidget: it is closed and replaced too.
+# Version 1 was called YouTubeBarWidget: it is closed and replaced too.
 # Asks the widget to close, like "viewbar off". A killed backdrop leaves Spotify's miniplayer huge and off screen.
 function Close-Widget {
     $asked = $false
     for ($i = 0; $i -lt 40 -and (Get-Widget); $i++) {
         if (-not $asked) {
-            foreach ($n in 'ViewBarSpotify.rust.close', 'SpotifyBarWidget.single.close') {
+            foreach ($n in 'ViewBarYouTube.rust.close', 'YouTubeBarWidget.single.close') {
                 try { $e = [Threading.EventWaitHandle]::OpenExisting($n); $asked = $e.Set() -or $asked; $e.Dispose() } catch { }
             }
         }
@@ -38,26 +38,26 @@ function Close-Widget {
 
 if ($Uninstall) {
     Close-Widget
-    foreach ($f in "$mods\view-bar-spotify.txt", "$bin\viewbar.cmd") { if (Test-Path $f) { Remove-Item $f -Force } }
+    foreach ($f in "$mods\view-bar-youtube.txt", "$bin\viewbar.cmd") { if (Test-Path $f) { Remove-Item $f -Force } }
     # files can take a moment to be let go
     for ($i = 0; $i -lt 10 -and (Test-Path $dest); $i++) {
         Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path $dest) { Start-Sleep -Milliseconds 500 }
     }
     if (Test-Path $dest) { Fail "Some files are still in use. Delete this folder later: $dest" }
-    Write-Host 'View Bar Spotify was removed.'
+    Write-Host 'View Bar YouTube was removed.'
     exit 0
 }
 
 if (-not [Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Version.Build -lt 19041) {
-    Fail 'View Bar Spotify needs 64-bit Windows 10 version 2004 or later, or Windows 11.'
+    Fail 'View Bar YouTube needs 64-bit Windows 10 version 2004 or later, or Windows 11.'
 }
 if (-not (Test-Path "$programs\rs-search\rs-launcher.exe")) {
     Fail 'WinRust was not found. Install it first: https://github.com/HuhDept/WinRust'
 }
 
 # everything is ready before the running widget closes: a failed build changes nothing
-$exe = "$PSScriptRoot\app\view-bar-spotify.exe"
+$exe = "$PSScriptRoot\app\view-bar-youtube.exe"
 if (-not (Test-Path -LiteralPath $exe)) {
     if (-not (Test-Path -LiteralPath "$PSScriptRoot\Cargo.toml")) {
         Fail 'Files are missing next to install.ps1. Extract the whole zip to a folder and run install.ps1 from there.'
@@ -70,7 +70,7 @@ if (-not (Test-Path -LiteralPath $exe)) {
     Write-Host 'Building. The first time needs internet and can take a few minutes...'
     & $cargo build --release --target x86_64-pc-windows-msvc --manifest-path "$PSScriptRoot\Cargo.toml" --target-dir "$PSScriptRoot\target"
     if ($LASTEXITCODE) { Fail "The build failed; the messages above say why. Nothing was changed. The ready version needs no build: $releases" }
-    $exe = "$PSScriptRoot\target\x86_64-pc-windows-msvc\release\view-bar-spotify.exe"
+    $exe = "$PSScriptRoot\target\x86_64-pc-windows-msvc\release\view-bar-youtube.exe"
 }
 
 Close-Widget
@@ -79,13 +79,13 @@ New-Item -ItemType Directory -Force $dest, $mods, $bin | Out-Null
 Get-ChildItem $dest | Where-Object { $_.Name -in 'runtimes', 'web', 'videos.txt' -or $_.Extension -in '.dll', '.exe', '.json', '.xml' } | Remove-Item -Recurse -Force
 Copy-Item -LiteralPath $exe $dest -Force
 
-Copy-Item -LiteralPath "$PSScriptRoot\view-bar-spotify.txt" $mods -Force
+Copy-Item -LiteralPath "$PSScriptRoot\view-bar-youtube.txt" $mods -Force
 # earlier name of this mod: both files together would start the widget twice
-Remove-Item "$mods\spotify-widget.txt" -ErrorAction SilentlyContinue
+Remove-Item "$mods\youtube-widget.txt" -ErrorAction SilentlyContinue
 
 # "viewbar" opens the widget and "viewbar off" closes it, from Win+R or any terminal
 Copy-Item -LiteralPath "$PSScriptRoot\viewbar.cmd" $bin -Force
 
-Start-Process "$dest\view-bar-spotify.exe" -WorkingDirectory $dest
-Write-Host 'View Bar Spotify is installed and running. Play something to see it. Next time: viewbar (open) or viewbar off (close).'
+Start-Process "$dest\view-bar-youtube.exe" -WorkingDirectory $dest
+Write-Host 'View Bar YouTube is installed and running. Play something to see it. Next time: viewbar (open) or viewbar off (close).'
 if (($env:PATH -split ';').TrimEnd('\') -notcontains $bin) { Write-Host "The viewbar command is not in your PATH. Use its full path: $bin\viewbar.cmd" }

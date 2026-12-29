@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use windows::{Win32::{Foundation::*, Graphics::{Direct2D::ID2D1PathGeometry, Dwm::*, Gdi::*}, System::{Com::*, DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Ole::CF_UNICODETEXT, Registry::*}, UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, Shell::{Common::COMDLG_FILTERSPEC, *}, WindowsAndMessaging::*}}, core::*};
 
 const COLORS: [&str; 8] = ["8B5CF6", "3B82F6", "06B6D4", "22C55E", "EAB308", "F97316", "EF4444", "EC4899"];
-const CLASS: PCWSTR = w!("ViewBarSpotifyCustomize");
+const CLASS: PCWSTR = w!("ViewBarYouTubeCustomize");
 const EDGE: f64 = 24.0;
 const LEFT: f64 = 172.0; // onde comecam os controles
 
@@ -72,7 +72,7 @@ pub fn open() {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() });
         let mut room = RECT::default();
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut room as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-        let title = HSTRING::from(t("View Bar Spotify · Customize", "View Bar Spotify · Personalizar"));
+        let title = HSTRING::from(t("View Bar YouTube · Customize", "View Bar YouTube · Personalizar"));
         let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &title, WS_OVERLAPPEDWINDOW, room.left, room.top, 100, 100, None, None, Some(inst.into()), None) else { return };
         let (Ok(g), scale) = (Gfx::new(), GetDpiForWindow(h) as f64 / 96.0) else { let _ = DestroyWindow(h); return };
         let dark = dword(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme")) == Some(0);

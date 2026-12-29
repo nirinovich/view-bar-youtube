@@ -39,7 +39,7 @@ pub fn set(key: &str, value: Option<&str>) { set_many(&[(key, value)]) }
 /// O widget e o fundo gravam o mesmo arquivo: um de cada vez, e o arquivo novo entra inteiro no lugar do antigo.
 pub fn set_many(values: &[(&str, Option<&str>)]) {
     unsafe {
-        let turn = CreateMutexW(None, false, w!("ViewBarSpotify.rust.settings")).ok();
+        let turn = CreateMutexW(None, false, w!("ViewBarYouTube.rust.settings")).ok();
         if let Some(t) = turn { WaitForSingleObject(t, 1000); }
         write(values);
         if let Some(t) = turn { let _ = ReleaseMutex(t); let _ = CloseHandle(t); }
@@ -79,9 +79,16 @@ pub fn set_cover_color(on: bool) { set("cor", Some(if on { "capa" } else { "barr
 /// Cartao com a capa grande ao passar o mouse.
 pub fn preview() -> bool { !is("previa", "nao") }
 pub fn set_preview(on: bool) { yes_no("previa", on) }
-/// Mostrar tambem navegadores e outros players; o Spotify tem prioridade.
+/// Seguir navegadores que tocam (ligado por padrao).
 pub fn others() -> bool { !is("outros", "nao") }
 pub fn set_others(on: bool) { yes_no("outros", on) }
+/// Lista de navegadores: chaves do id da sessao, separadas por virgula. None = a lista padrao.
+pub fn browsers() -> Option<Vec<String>> {
+    let list: Vec<String> = text("navegadores")?.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+    (!list.is_empty()).then_some(list)
+}
+#[allow(dead_code)] // usado quando a personalizacao ganhar a lista de navegadores; por enquanto se edita o settings.ini na mao
+pub fn set_browsers(list: &[&str]) { set("navegadores", Some(&list.join(","))) }
 pub fn hotkeys() -> bool { !is("atalhos", "nao") }
 pub fn set_hotkeys(on: bool) { yes_no("atalhos", on) }
 /// So a capa e as ondas; abre com o mouse em cima.

@@ -1,5 +1,5 @@
 [package]
-name = "view-bar-spotify"
+name = "view-bar-youtube"
 version = "2.0.1"
 edition = "2024"
 authors = ["jefimdev"]

@@ -1,0 +1,9 @@
+# name: View Bar YouTube
+# author: nirinovich (fork of jefimdev's View Bar Spotify)
+# github: https://github.com/nirinovich/view-bar-youtube
+# description: now-playing widget for the WinRust taskbar, with controls, progress, volume and album art
+startup View Bar YouTube = "%LOCALAPPDATA%\WinRust\youtube-widget\view-bar-youtube.exe"
+command View Bar YouTube: open = "%LOCALAPPDATA%\WinRust\youtube-widget\view-bar-youtube.exe"
+command View Bar YouTube: Glass style = "%LOCALAPPDATA%\WinRust\youtube-widget\view-bar-youtube.exe" --style glass
+command View Bar YouTube: bar style = "%LOCALAPPDATA%\WinRust\youtube-widget\view-bar-youtube.exe" --style bar
+command View Bar YouTube: close = "%LOCALAPPDATA%\WinRust\youtube-widget\view-bar-youtube.exe" --close
