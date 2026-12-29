@@ -1,4 +1,4 @@
-# View Bar YouTube, by jefimdev
+# View Bar YouTube, by nirinovich (fork of jefimdev's View Bar Spotify)
 # Installs the mod into WinRust and starts it. Run it again to update; -Uninstall removes everything.
 # Uses the ready "app" folder of the release zip. Without it, builds from src (needs Rust).
 param([switch]$Uninstall)
@@ -38,7 +38,7 @@ function Close-Widget {
 
 if ($Uninstall) {
     Close-Widget
-    foreach ($f in "$mods\view-bar-youtube.txt", "$bin\viewbar.cmd") { if (Test-Path $f) { Remove-Item $f -Force } }
+    foreach ($f in "$mods\view-bar-youtube.txt", "$bin\youtubebar.cmd") { if (Test-Path $f) { Remove-Item $f -Force } }
     # files can take a moment to be let go
     for ($i = 0; $i -lt 10 -and (Test-Path $dest); $i++) {
         Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
@@ -83,9 +83,9 @@ Copy-Item -LiteralPath "$PSScriptRoot\view-bar-youtube.txt" $mods -Force
 # earlier name of this mod: both files together would start the widget twice
 Remove-Item "$mods\youtube-widget.txt" -ErrorAction SilentlyContinue
 
-# "viewbar" opens the widget and "viewbar off" closes it, from Win+R or any terminal
-Copy-Item -LiteralPath "$PSScriptRoot\viewbar.cmd" $bin -Force
+# "youtubebar" opens the widget and "youtubebar off" closes it, from Win+R or any terminal
+Copy-Item -LiteralPath "$PSScriptRoot\youtubebar.cmd" $bin -Force
 
 Start-Process "$dest\view-bar-youtube.exe" -WorkingDirectory $dest
-Write-Host 'View Bar YouTube is installed and running. Play something to see it. Next time: viewbar (open) or viewbar off (close).'
+Write-Host 'View Bar YouTube is installed and running. Play something on youtube.com to see it. Next time: youtubebar (open) or youtubebar off (close).'
 if (($env:PATH -split ';').TrimEnd('\') -notcontains $bin) { Write-Host "The viewbar command is not in your PATH. Use its full path: $bin\viewbar.cmd" }
