@@ -2,9 +2,10 @@
 //! O Windows avisa quando algo muda; sem aviso, nada roda.
 use crate::{cover, settings, theme::Rgb};
 use std::{sync::{Arc, Mutex, OnceLock, mpsc::*}, time::{Duration, Instant}};
+use regex_lite::Regex;
 use windows::{
-    Foundation::TypedEventHandler, Media::{Control::*, MediaPlaybackAutoRepeatMode as Repeating},
-    Storage::Streams::DataReader, Win32::System::{Com::*, SystemInformation::GetSystemTimeAsFileTime}, core::*,
+    Foundation::{TypedEventHandler, Uri}, Media::{Control::*, MediaPlaybackAutoRepeatMode as Repeating},
+    Storage::Streams::{DataReader, IInputStream}, Web::Http::HttpClient, Win32::System::{Com::*, SystemInformation::GetSystemTimeAsFileTime}, core::*,
 };
 use GlobalSystemMediaTransportControlsSession as Session;
 use GlobalSystemMediaTransportControlsSessionManager as Manager;
@@ -99,7 +100,7 @@ pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + 'static) {
                 }
             }
         };
-        let Some(manager) = manager else { fallback(tx, changed); return };
+        let Some(manager) = manager else { fallback(tx, cover_size, changed); return };
         let t = tx.clone();
         let _ = manager.SessionsChanged(&TypedEventHandler::new(move |_, _| { let _ = t.send(Msg::List); Ok(()) }));
         let mut r = Reader { manager, all: vec![], id: None, owner: None, name: String::new(), read: true, list: true, seek: 0, again: None, snap: Snap::default(), size: cover_size };
@@ -126,26 +127,73 @@ pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + 'static) {
 fn request() -> Result<Manager> { wait!(Manager::RequestAsync()) }
 
 /// Sem SMTC o Windows nao avisa nada: le o titulo da aba do YouTube na janela do navegador a cada 1,5 s.
-/// Sem capa, sem tempo, sem controle: so o titulo, mas a barra aparece.
-fn fallback(tx: Sender<Msg>, changed: impl Fn(bool) + Send + 'static) {
+/// Sem tempo, sem controle: o titulo, e a capa buscada no proprio YouTube. A barra aparece.
+fn fallback(tx: Sender<Msg>, size: u32, changed: impl Fn(bool) + Send + 'static) {
     let _ = tx; // nenhum comando funciona sem sessao
-    let mut seen = String::new();
+    let mut cur: Option<(String, String)> = None;
+    let mut miss = 0u32;
+    let mut shown: Option<String> = None;
     loop {
         let found = unsafe { window_youtube() };
-        let mut track = found.as_ref().map_or(String::new(), |f| f.0.clone()) != seen;
-        seen = found.as_ref().map_or(String::new(), |f| f.0.clone());
-        let mut n = (*snap()).clone();
-        if track {
-            let id = found.as_ref().map(|f| format!("{}.window", f.1));
-            let mut s = Snap { id, playing: found.is_some(), last_play: found.is_some().then(Instant::now), ..Default::default() };
-            if let Some((t, _)) = &found { s.title = t.clone(); }
-            s.track = n.track + 1;
-            n = s;
+        match found {
+            Some(f) => { cur = Some(f); miss = 0 }
+            // trocar de aba muda o titulo da janela por um instante: o ultimo conhecido vale por ~6 s, para a barra nao piscar
+            None if miss < 4 => miss += 1,
+            None => { cur = None; miss = 0 }
         }
-        *NOW.lock().unwrap() = Some(Arc::new(n.clone()));
-        if track { changed(true); }
+        let key = cur.as_ref().map(|(t, _)| clean(t)).filter(|t| !t.is_empty());
+        if key != shown {
+            shown = key.clone();
+            let id = cur.as_ref().map(|f| format!("{}.window", f.1));
+            let mut s = Snap { id, playing: cur.is_some(), last_play: cur.is_some().then(Instant::now), ..Default::default() };
+            if let Some(t) = &key { s.title = t.clone(); }
+            let mut n = (*snap()).clone();
+            s.track = n.track + 1;
+            *NOW.lock().unwrap() = Some(Arc::new(s));
+            changed(true);
+            // a capa chega depois da busca; se o titulo mudou no meio, nem vale baixar
+            if let Some(t) = key && let Some(pic) = thumbnail(&t, size).ok().map(Arc::new) {
+                let mut n = (*snap()).clone();
+                if n.title == t { n.cover = Some(pic.clone()); n.color = pic.vivid(); n.track += 1; *NOW.lock().unwrap() = Some(Arc::new(n)); changed(true); }
+            }
+        }
         std::thread::sleep(Duration::from_millis(1500));
     }
+}
+
+/// Tira "(29)" ou "3+" do comeco do titulo: e o aviso de notificacoes do YouTube, nao faz parte do nome.
+fn clean(raw: &str) -> String {
+    Regex::new(r"^(?:\(\d{1,6}\)|\d{1,6}\+)(?:\s+|$)").map_or_else(|_| raw.to_string(), |re| re.replace(raw.trim_start(), "").trim().to_string())
+}
+
+/// Capa do video: busca o titulo no proprio YouTube e baixa a miniatura do resultado que bate.
+fn thumbnail(title: &str, size: u32) -> Result<cover::Pic> {
+    let q = Uri::EscapeComponent(&HSTRING::from(title))?.to_string_lossy();
+    let ask = format!("https://www.youtube.com/results?search_query={q}");
+    let html = HttpClient::new()?.GetStringAsync(&Uri::CreateUri(&HSTRING::from(ask))?)?.join()?.to_string_lossy();
+    let id = video_id(&html, title).ok_or_else(Error::empty)?;
+    let img = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
+    let buf = HttpClient::new()?.GetBufferAsync(&Uri::CreateUri(&HSTRING::from(img))?)?.join()?;
+    let r = DataReader::CreateDataReader(&buf.cast::<IInputStream>()?)?;
+    wait!(r.LoadAsync(u32::MAX))?;
+    let mut bytes = vec![0; r.UnconsumedBufferLength()? as usize];
+    r.ReadBytes(&mut bytes)?;
+    cover::Pic::decode(&bytes, size)
+}
+
+/// O primeiro resultado cujo titulo bate com o nosso (sem caixa nem espacos); sem bater nenhuma, o primeiro da busca.
+fn video_id(html: &str, title: &str) -> Option<String> {
+    let re = Regex::new(r#""videoId":"([A-Za-z0-9_-]{11})""#).ok()?;
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let want = plain(title);
+    let mut first = None;
+    for c in re.captures_iter(html) {
+        let m = c.get(1)?;
+        let tail = &html[m.end()..html[m.end()..].char_indices().nth(9_000).map_or(html.len(), |(i, _)| m.end() + i)];
+        if first.is_none() { first = Some(m.as_str().to_string()) }
+        if want.len() > 3 && plain(tail).contains(&want) { return Some(m.as_str().to_string()) }
+    }
+    first
 }
 
 /// Titulo da aba do YouTube numa janela visivel de navegador: (titulo, processo). Null se nao achar.
@@ -298,6 +346,7 @@ impl Reader {
         let title: String = [" - YouTube", " | YouTube", " - YouTube Music"]
             .iter().filter_map(|s| raw.strip_suffix(s))
             .next().map_or_else(|| raw.clone(), str::to_string);
+        let title = clean(&title);
         let (title, artist) = (title, p.Artist()?.to_string_lossy());
         if title.is_empty() { return Ok(false) }
         let name = format!("{title}\n{artist}");
@@ -327,4 +376,24 @@ fn read_cover(p: &GlobalSystemMediaTransportControlsSessionMediaProperties, size
 pub fn clock(t: i64) -> String {
     let s = t / 10_000_000;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn title_clean() {
+        assert_eq!(clean("(29) rivoices - soulless (Slowed) | angelcore edit"), "rivoices - soulless (Slowed) | angelcore edit");
+        assert_eq!(clean("9+ Foo"), "Foo");
+        assert_eq!(clean("Normal Title"), "Normal Title");
+        assert_eq!(clean("(29)"), "");
+    }
+    #[test]
+    fn picks_video() {
+        let hit = r#"{"k":"videoId":"dQw4w9WgXcQ","j":"\"title\":{\"runs\":[{\"text\":\"Navjaxx - She Heals Everything\"}"#;
+        assert_eq!(video_id(hit, "Navjaxx - She Heals Everything").as_deref(), Some("dQw4w9WgXcQ"));
+        let miss = r#"{"k":"videoId":"aaaaaaaaaaa","j":"outra coisa"}"#;
+        assert_eq!(video_id(miss, "Navjaxx - She Heals Everything").as_deref(), Some("aaaaaaaaaaa"));
+        assert_eq!(video_id("sem nada", "x").as_deref(), None::<&str>);
+    }
 }
