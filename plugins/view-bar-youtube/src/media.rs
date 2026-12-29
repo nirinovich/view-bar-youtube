@@ -5,7 +5,7 @@ use std::{sync::{Arc, Mutex, OnceLock, mpsc::*}, time::{Duration, Instant}};
 use regex_lite::Regex;
 use windows::{
     Foundation::{TypedEventHandler, Uri}, Media::{Control::*, MediaPlaybackAutoRepeatMode as Repeating},
-    Storage::Streams::{DataReader, IInputStream}, Web::Http::HttpClient, Win32::System::{Com::*, SystemInformation::GetSystemTimeAsFileTime}, core::*,
+    Storage::Streams::DataReader, Web::Http::HttpClient, Win32::System::{Com::*, SystemInformation::GetSystemTimeAsFileTime}, core::*,
 };
 use GlobalSystemMediaTransportControlsSession as Session;
 use GlobalSystemMediaTransportControlsSessionManager as Manager;
@@ -183,12 +183,42 @@ fn thumbnail(title: &str, size: u32) -> Result<(cover::Pic, Option<u64>)> {
     let html = get(&ask)?.to_string_lossy();
     let (id, dur) = video_info(&html, title).ok_or_else(Error::empty)?;
     let img = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
-    let buf = HttpClient::new()?.GetBufferAsync(&Uri::CreateUri(&HSTRING::from(img))?)?.join()?;
-    let r = DataReader::CreateDataReader(&buf.cast::<IInputStream>()?)?;
-    wait!(r.LoadAsync(u32::MAX))?;
-    let mut bytes = vec![0; r.UnconsumedBufferLength()? as usize];
-    r.ReadBytes(&mut bytes)?;
+    let bytes = download(&img)?;
     Ok((cover::Pic::decode(&bytes, size)?, dur))
+}
+
+/// Baixa os bytes de uma imagem. O HttpClient do WinRT devolve so um IBuffer e, nesta maquina,
+/// converter IBuffer em fluxo falha (E_NOINTERFACE); o WinINet entrega os bytes direto.
+fn download(url: &str) -> Result<Vec<u8>> {
+    type HNet = *mut core::ffi::c_void;
+    #[link(name = "wininet")]
+    unsafe extern "system" {
+        fn InternetOpenW(agent: *const u16, kind: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> HNet;
+        fn InternetOpenUrlW(session: HNet, url: *const u16, headers: *const u16, hlen: u32, flags: u32, ctx: usize) -> HNet;
+        fn InternetReadFile(file: HNet, buf: *mut u8, len: u32, got: *mut u32) -> i32;
+        fn InternetCloseHandle(h: HNet) -> i32;
+    }
+    const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
+    const RELOAD: u32 = 0x8000_0000; // INTERNET_FLAG_RELOAD
+    const NOCACHE: u32 = 0x0100_0000; // INTERNET_FLAG_NO_CACHE_WRITE
+    unsafe {
+        let session = InternetOpenW(HSTRING::from(UA).as_ptr(), 0, core::ptr::null(), core::ptr::null(), 0);
+        if session.is_null() { return Err(windows::Win32::Foundation::GetLastError().into()) }
+        let headers = HSTRING::from(format!("User-Agent: {UA}\r\n"));
+        let file = InternetOpenUrlW(session, HSTRING::from(url).as_ptr(), headers.as_ptr(), 0, RELOAD | NOCACHE, 0);
+        if file.is_null() { let _ = InternetCloseHandle(session); return Err(windows::Win32::Foundation::GetLastError().into()) }
+        let mut out = Vec::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let mut got = 0u32;
+            let ok = InternetReadFile(file, buf.as_mut_ptr(), buf.len() as u32, &mut got) != 0;
+            out.extend_from_slice(&buf[..got as usize]);
+            if !ok || got == 0 { break }
+        }
+        let _ = InternetCloseHandle(file);
+        let _ = InternetCloseHandle(session);
+        Ok(out)
+    }
 }
 
 /// O HttpClient do Windows nao manda User-Agent e o YouTube responde com pagina de bot; um de navegador resolve.
