@@ -1,6 +1,6 @@
 //! O caminho sem SMTC: o titulo da aba do navegador alimenta a pilula, a duracao e a capa
 //! saem de uma busca no proprio YouTube; os comandos do player vao pelo Chrome (media::player).
-use super::{player::{player_control, player_seek, CMD_NEXT, CMD_PREV, CMD_READ, CMD_TOGGLE}, Do, Msg, NOW, Snap, snap, BROWSERS, now};
+use super::{player::{player_control, player_seek, player_state, CMD_NEXT, CMD_PREV, CMD_TOGGLE}, Do, Msg, NOW, Snap, snap, BROWSERS, now};
 use crate::{cover, settings};
 use regex_lite::Regex;
 use std::{sync::{Arc, mpsc::Receiver}, time::{Duration, Instant}};
@@ -27,8 +27,9 @@ pub(super) fn fallback(rx: Receiver<Msg>, size: u32, changed: impl Fn(bool) + Se
                     playing = !was;
                     at = now();
                 },
-                Msg::Do(Do::Next) if shown.is_some() => { let _ = player_control(CMD_NEXT, &browsers); },
-                Msg::Do(Do::Prev) if shown.is_some() => { let _ = player_control(CMD_PREV, &browsers); },
+                // trocar de video zera o relogio: a duracao nova chega na busca/slider
+                Msg::Do(Do::Next) if shown.is_some() => { let _ = player_control(CMD_NEXT, &browsers); (end, pos) = (0, 0); },
+                Msg::Do(Do::Prev) if shown.is_some() => { let _ = player_control(CMD_PREV, &browsers); (end, pos) = (0, 0); },
                 Msg::Do(Do::Seek(part)) if shown.is_some() => {
                     if player_seek(part, &browsers) && end > 0 {
                         let mut n: Snap = (*snap()).clone();
@@ -94,18 +95,32 @@ pub(super) fn fallback(rx: Receiver<Msg>, size: u32, changed: impl Fn(bool) + Se
                 }
             }
         }
-        // tocando ou em pausa: o botao do Chrome responde, a cada 2 s; o relogio anda entre as polls
+        // a cada 2 s a pagina do video responde: tocando, e a posicao/duracao REAIS do slider
+        // de tempo do proprio player (sincronizado com o video, nao e relogioestimado)
         if shown.is_some() && poll.elapsed() > Duration::from_secs(2) {
             poll = Instant::now();
-            if let Some(live) = player_control(CMD_READ, &browsers) {
-                if live != playing {
-                    if playing { pos += (now() - at).max(0); }
-                    playing = live;
-                    at = now();
+            if let Some(l) = player_state(&browsers) {
+                if let Some(p) = l.playing {
+                    if p != playing {
+                        if playing { pos += (now() - at).max(0); }
+                        playing = p;
+                        at = now();
+                    }
+                }
+                // o slider manda quando existe: posicao e duracao vem dele, em segundos
+                if let (Some(part), Some(dur)) = (l.pos, l.dur) {
+                    if dur > 1.0 {
+                        end = (dur * 1e7) as i64;
+                        pos = (part * dur * 1e7) as i64;
+                        at = now();
+                    }
                 }
                 let mut n: Snap = (*snap()).clone();
                 n.playing = playing;
+                n.can_prev = l.has_prev;
+                n.can_next = l.has_next;
                 if end > 0 {
+                    n.can_seek = true;
                     n.end = end;
                     n.position = pos.min(end);
                     n.at = now();
