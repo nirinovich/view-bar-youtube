@@ -12,6 +12,7 @@ windows-core = "0.101.0"
 windows-numerics = "0.101"
 # expressoes para achar o botao do miniplayer em 74 idiomas (biblioteca pequena da equipe do Rust)
 regex-lite = "0.1"
+ureq = "2"
 
 [dependencies.windows]
 version = "0.101"

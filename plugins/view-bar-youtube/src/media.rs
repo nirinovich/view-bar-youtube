@@ -304,38 +304,32 @@ fn clean(raw: &str) -> String {
     Regex::new(r"^(?:\(\d{1,6}\)|\d{1,6}\+)(?:\s+|$)").map_or_else(|_| raw.to_string(), |re| re.replace(raw.trim_start(), "").trim().to_string())
 }
 
-/// Baixa os bytes de uma imagem. O HttpClient do WinRT devolve so um IBuffer e, nesta maquina,
-/// converter IBuffer em fluxo falha (E_NOINTERFACE); o WinINet entrega os bytes direto.
+/// Baixa os bytes de uma URL. NESTA maquina os stacks Win32 falham para o YouTube:
+/// WinRT (IBuffer->IStream = E_NOINTERFACE), WinINet (ERROR_SEEK_NOT_SET em youtube.com)
+/// e WinHTTP (404 do edge do Google para qualquer host). ureq (rustls + webpki-roots,
+/// TLS puro em Rust) e o unico caminho verificado que funciona aqui, igual ao curl.
 fn download(url: &str) -> Result<Vec<u8>> {
-    type HNet = *mut core::ffi::c_void;
-    #[link(name = "wininet")]
-    unsafe extern "system" {
-        fn InternetOpenW(agent: *const u16, kind: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> HNet;
-        fn InternetOpenUrlW(session: HNet, url: *const u16, headers: *const u16, hlen: u32, flags: u32, ctx: usize) -> HNet;
-        fn InternetReadFile(file: HNet, buf: *mut u8, len: u32, got: *mut u32) -> i32;
-        fn InternetCloseHandle(h: HNet) -> i32;
-    }
     const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
-    const RELOAD: u32 = 0x8000_0000; // INTERNET_FLAG_RELOAD
-    const NOCACHE: u32 = 0x0100_0000; // INTERNET_FLAG_NO_CACHE_WRITE
-    unsafe {
-        let session = InternetOpenW(HSTRING::from(UA).as_ptr(), 0, core::ptr::null(), core::ptr::null(), 0);
-        if session.is_null() { return Err(windows::Win32::Foundation::GetLastError().into()) }
-        let headers = HSTRING::from(format!("User-Agent: {UA}\r\n"));
-        let file = InternetOpenUrlW(session, HSTRING::from(url).as_ptr(), headers.as_ptr(), 0, RELOAD | NOCACHE, 0);
-        if file.is_null() { let _ = InternetCloseHandle(session); return Err(windows::Win32::Foundation::GetLastError().into()) }
-        let mut out = Vec::new();
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            let mut got = 0u32;
-            let ok = InternetReadFile(file, buf.as_mut_ptr(), buf.len() as u32, &mut got) != 0;
-            out.extend_from_slice(&buf[..got as usize]);
-            if !ok || got == 0 { break }
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).build();
+    let resp = agent.get(url)
+        .set("User-Agent", UA)
+        .set("Accept", "*/*")
+        .set("Accept-Language", "en-US,en;q=0.9")
+        .set("Accept-Encoding", "identity")
+        .call()
+        .map_err(|e| windows::core::Error::new(windows::core::HRESULT(0x80070057u32.cast_signed()), e.to_string()))?;
+    let mut out = Vec::new();
+    let mut reader: Box<dyn std::io::Read> = resp.into_reader();
+    let mut buf = [0u8; 64 * 1024];
+    while out.len() < 8 << 20 {
+        match std::io::Read::read(&mut reader, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) => return Err(windows::core::Error::new(windows::core::HRESULT(0x80070057u32.cast_signed()), e.to_string())),
         }
-        let _ = InternetCloseHandle(file);
-        let _ = InternetCloseHandle(session);
-        Ok(out)
     }
+    if out.is_empty() { return Err(windows::core::Error::new(windows::core::HRESULT(0x80070057u32.cast_signed()), "empty body")) }
+    Ok(out)
 }
 
 /// O primeiro resultado cujo titulo bate com o nosso (sem caixa nem espacos); sem bater nenhuma, o primeiro da busca.
@@ -575,6 +569,20 @@ pub fn clock(t: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "rede: precisa de internet; roda com -- --ignored"]
+    fn download_search_page() {
+        let b = download("https://www.youtube.com/results?search_query=Me+at+the+zoo").expect("search page");
+        assert!(b.len() > 50_000, "so {} bytes", b.len());
+        assert!(String::from_utf8_lossy(&b).contains("videoId"));
+    }
+    #[test]
+    #[ignore = "rede: precisa de internet; roda com -- --ignored"]
+    fn download_thumb_jpeg() {
+        let b = download("https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg").expect("thumb");
+        assert!(b.len() > 3_000, "so {} bytes", b.len());
+        assert_eq!(&b[..2], &[0xFF, 0xD8]);
+    }
     #[test]
     fn title_clean() {
         assert_eq!(clean("(29) rivoices - soulless (Slowed) | angelcore edit"), "rivoices - soulless (Slowed) | angelcore edit");
