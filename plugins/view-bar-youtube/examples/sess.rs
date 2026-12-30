@@ -2,7 +2,6 @@
 use windows::{
     Media::Control::*,
     Win32::System::Com::*,
-    core::*,
 };
 
 fn main() {

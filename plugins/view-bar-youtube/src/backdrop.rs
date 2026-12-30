@@ -28,16 +28,17 @@ fn child(parent: HWND, class: PCWSTR, title: PCWSTR) -> Option<HWND> { unsafe { 
 fn refresh(desktop: HWND) { unsafe { SendMessageTimeoutW(desktop, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_ABORTIFHUNG, 1000, None); } }
 fn screen() -> (i32, i32) { unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) } }
 
-/// A area de trabalho do WinRust; sem ela nao ha onde abrir.
-pub fn desktop() -> Option<HWND> { unsafe { FindWindowW(w!("Progman"), w!("rs-desktop")).ok() } }
+/// A area de trabalho: o Progman do WinRust quando existe, senao o Progman padrao do Windows
+/// (a maquina sem rs-desktop tambem tem fundo 3D; o refresh abaixo ja acorda o WorkerW).
+pub fn desktop() -> Option<HWND> { unsafe { FindWindowW(w!("Progman"), w!("rs-desktop")).ok().or_else(|| FindWindowW(w!("Progman"), PCWSTR::null()).ok()) } }
 
 pub fn run(pid: u32) -> Result<()> {
     unsafe {
-        let Some(desktop) = desktop() else { return Ok(()) }; // o widget tenta de novo em alguns segundos
+        let Some(desktop) = desktop() else { crate::log("backdrop: sem Progman rs-desktop"); return Ok(()) }; // o widget tenta de novo em alguns segundos
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: CLASS, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
         refresh(desktop);
-        let Some(host) = child(desktop, w!("WorkerW"), PCWSTR::null()) else { return Ok(()) };
+        let Some(host) = child(desktop, w!("WorkerW"), PCWSTR::null()) else { crate::log("backdrop: sem WorkerW no Progman"); return Ok(()) };
         let (wide, high) = screen();
         let mut origin = POINT::default(); // canto do monitor principal dentro da area de trabalho
         let _ = ScreenToClient(host, &mut origin);

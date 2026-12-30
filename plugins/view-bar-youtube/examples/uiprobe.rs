@@ -70,7 +70,7 @@ fn main() -> Result<()> {
         BOOL(1)
     }
     unsafe {
-        EnumWindows(Some(cb), LPARAM(store_ptr as *mut _ as isize));
+        let _ = EnumWindows(Some(cb), LPARAM(store_ptr as *mut _ as isize));
     }
     let hwnds = store;
     println!("chrome windows: {}", hwnds.len());
