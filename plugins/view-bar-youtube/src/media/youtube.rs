@@ -26,6 +26,7 @@ pub(super) fn fallback(rx: Receiver<Msg>, size: u32, changed: impl Fn(bool) + Se
                     if playing { pos += (now() - at).max(0); }
                     playing = !was;
                     at = now();
+                    changed(true); // a pilula troca o icone play/pause na hora do clique
                 },
                 // trocar de video zera o relogio: a duracao nova chega na busca/slider
                 Msg::Do(Do::Next) if shown.is_some() => { let _ = player_control(CMD_NEXT, &browsers); (end, pos) = (0, 0); },
@@ -37,6 +38,7 @@ pub(super) fn fallback(rx: Receiver<Msg>, size: u32, changed: impl Fn(bool) + Se
                         n.at = now();
                         pos = n.position;
                         *NOW.lock().unwrap() = Some(Arc::new(n));
+                        changed(true); // a barra de tempo salta junto com o seek
                     }
                 },
                 _ => {}
@@ -105,6 +107,7 @@ pub(super) fn fallback(rx: Receiver<Msg>, size: u32, changed: impl Fn(bool) + Se
                         if playing { pos += (now() - at).max(0); }
                         playing = p;
                         at = now();
+                        changed(true); // pause fora da pilula (teclado, clique na pagina) tambem troca o icone
                     }
                 }
                 // o slider manda quando existe: posicao e duracao vem dele, em segundos
